@@ -31,7 +31,19 @@ The script checks each candidate URL via HEAD requests, until it receives a `2xx
    ./sitemap-finder.sh 'https://www.example.com/'
    ```
 
-   Use `-f` to run a **full scan** (do not stop after the first valid sitemap found):
+   FQDNs without a scheme are accepted too — `https://` is prepended automatically:
+
+   ```bash
+   ./sitemap-finder.sh 'www.example.com'
+   ```
+
+   Pass multiple domains to scan them sequentially in one run:
+
+   ```bash
+   ./sitemap-finder.sh 'example.com' 'example.org' 'https://www.example.net/'
+   ```
+
+   Use `-f` to run a **full scan** per domain (do not stop after the first valid sitemap found):
 
    ```bash
    ./sitemap-finder.sh -f 'https://www.example.com/'

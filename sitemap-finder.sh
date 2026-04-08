@@ -5,12 +5,15 @@
 # discover sitemap.xml files of a website
 #
 # Usage:
-# ./sitemap-finder.sh [-f] 'https://www.example.com/'
+# ./sitemap-finder.sh [-f] <url-or-domain> [<url-or-domain> ...]
+#
+# Accepts one or more domains or URLs, processed sequentially.
+# FQDNs without a scheme are automatically prefixed with https://.
 #
 # Options:
-#   -f  Full scan: do not stop after the first valid sitemap found
+#   -f  Full scan: do not stop after the first valid sitemap found per domain
 #       (sets QUIT_ON_FIRST_RESULT=0).
-#       Default behaviour is to stop on the first valid hit.
+#       Default behaviour is to stop on the first valid hit per domain.
 #
 
 
@@ -613,8 +616,7 @@ shift $((OPTIND - 1))
 
 readonly QUIT_ON_FIRST_RESULT
 
-# we don't normalize much here. just lowercase + remove trailing slashes 'n' stuff.
-readonly starturl=$(echo "${1:-}" | tr '[:upper:]' '[:lower:]' | grep -o -P '^https?\://[^/]+')
+declare -i domain_done=0
 
 
 function br() {
@@ -638,13 +640,13 @@ function str-repeat() {
 function maybe-exit() {
 
     if [[ "${QUIT_ON_FIRST_RESULT}" == "1" ]]; then
-        exit 0
+        domain_done=1
     fi
 
 }
 
 
-if [[ -z "${starturl}" ]]; then
+if [[ $# -eq 0 ]]; then
     br
     echo "- ${SET_COLOR_RED}ERROR${SET_COLOR_DEFAULT}: no valid url given"
     br
@@ -652,87 +654,116 @@ if [[ -z "${starturl}" ]]; then
 fi
 
 
-br
-str-repeat '=' '47'
-printf '= %-43s =\n' 'sitemap finder started for:'
-printf '= %-43s =\n' ' '
-printf '= %s%-43s%s =\n' "${SET_COLOR_BOLD}" "${starturl}" "${SET_COLOR_DEFAULT}"
-printf '= %-43s =\n' ' '
-printf '= %-45s\n' "$(date +'%Y-%m-%d %H:%M:%S')h" | perl -pe 's/(?<!\S)[ ](?!\S)/=/g'
-br
-br
+for raw_input in "$@"; do
+
+    domain_done=0
+
+    # normalize: lowercase, prepend https:// if no scheme given, extract scheme+host only
+    normalized=$(echo "${raw_input}" | tr '[:upper:]' '[:lower:]')
+    if ! echo "${normalized}" | grep -qP '^https?://'  ; then
+        normalized="https://${normalized}"
+    fi
+    starturl=$(echo "${normalized}" | grep -o -P '^https?://[^/]+')
+
+    if [[ -z "${starturl}" ]]; then
+        br
+        echo "- ${SET_COLOR_RED}SKIP${SET_COLOR_DEFAULT}: not a valid url or domain: ${SET_COLOR_GREY}${raw_input}${SET_COLOR_DEFAULT}"
+        br
+        continue
+    fi
 
 
-echo "- checking robots.txt..."
-
-url="${starturl}/robots.txt"
-res=$(curl -G --location --silent --fail --stderr /dev/null --max-time 10 --insecure --user-agent "${CURL_USER_AGENT}" --url "${url}" | grep -i -P '^\s*Sitemap\s*\:' | cut -f 2- -d':' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-requests_done=$((requests_done + 1))
-
-if [[ -n "${res}" ]]; then
-    declare -i robots_found_valid=0
-    while IFS= read -r sitemap_url; do
-        [[ -z "${sitemap_url}" ]] && continue
-        robots_res=$(curl -I --silent --output /dev/null --stderr /dev/null --max-time 5 --insecure --write-out "%{http_code}\\n%{content_type}" --user-agent "${CURL_USER_AGENT}" --url "${sitemap_url}")
-        requests_done=$((requests_done + 1))
-        robots_status=$(echo "${robots_res}" | awk 'NR==1')
-        robots_ctype=$(echo "${robots_res}" | awk 'NR==2')
-        if [[ "${robots_status:0:1}" == "2" ]]; then
-            case "${robots_ctype}" in
-                *"xml"*   | \
-                *"gzip"*  | \
-                *"plain"* )
-                    echo "- ${SET_COLOR_GREEN}FOUND${SET_COLOR_DEFAULT} in robots.txt with code ${SET_COLOR_GREEN}${robots_status}${SET_COLOR_DEFAULT} and type ${SET_COLOR_GREEN}${robots_ctype}${SET_COLOR_DEFAULT}: ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
-                    robots_found_valid=$((robots_found_valid + 1))
-                    maybe-exit
-                    ;;
-                *)
-                    echo "- listed in robots.txt but unexpected content type (HTTP ${robots_status}, ${robots_ctype}): ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
-                    ;;
-            esac
-        else
-            echo "- listed in robots.txt but not reachable (HTTP ${robots_status}): ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
-        fi
-    done <<< "${res}"
     br
-    if [[ "${robots_found_valid}" -eq 0 ]]; then
-        echo "- sitemap(s) listed in robots.txt are not available, continuing search..."
+    str-repeat '=' '47'
+    printf '= %-43s =\n' 'sitemap finder started for:'
+    printf '= %-43s =\n' ' '
+    printf '= %s%-43s%s =\n' "${SET_COLOR_BOLD}" "${starturl}" "${SET_COLOR_DEFAULT}"
+    printf '= %-43s =\n' ' '
+    printf '= %-45s\n' "$(date +'%Y-%m-%d %H:%M:%S')h" | perl -pe 's/(?<!\S)[ ](?!\S)/=/g'
+    br
+    br
+
+
+    echo "- checking robots.txt..."
+
+    url="${starturl}/robots.txt"
+    res=$(curl -G --location --silent --fail --stderr /dev/null --max-time 10 --insecure --user-agent "${CURL_USER_AGENT}" --url "${url}" | grep -i -P '^\s*Sitemap\s*\:' | cut -f 2- -d':' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    requests_done=$((requests_done + 1))
+
+    if [[ -n "${res}" ]]; then
+        declare -i robots_found_valid=0
+        while IFS= read -r sitemap_url; do
+            [[ -z "${sitemap_url}" ]] && continue
+            robots_res=$(curl -I --silent --output /dev/null --stderr /dev/null --max-time 5 --insecure --write-out "%{http_code}\\n%{content_type}" --user-agent "${CURL_USER_AGENT}" --url "${sitemap_url}")
+            requests_done=$((requests_done + 1))
+            robots_status=$(echo "${robots_res}" | awk 'NR==1')
+            robots_ctype=$(echo "${robots_res}" | awk 'NR==2')
+            if [[ "${robots_status:0:1}" == "2" ]]; then
+                case "${robots_ctype}" in
+                    *"xml"*   | \
+                    *"gzip"*  | \
+                    *"plain"* )
+                        echo "- ${SET_COLOR_GREEN}FOUND${SET_COLOR_DEFAULT} in robots.txt with code ${SET_COLOR_GREEN}${robots_status}${SET_COLOR_DEFAULT} and type ${SET_COLOR_GREEN}${robots_ctype}${SET_COLOR_DEFAULT}: ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
+                        robots_found_valid=$((robots_found_valid + 1))
+                        maybe-exit
+                        [[ "${domain_done}" -eq 1 ]] && break
+                        ;;
+                    *)
+                        echo "- listed in robots.txt but unexpected content type (HTTP ${robots_status}, ${robots_ctype}): ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
+                        ;;
+                esac
+            else
+                echo "- listed in robots.txt but not reachable (HTTP ${robots_status}): ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
+            fi
+        done <<< "${res}"
+        br
+        if [[ "${robots_found_valid}" -eq 0 ]]; then
+            echo "- sitemap(s) listed in robots.txt are not available, continuing search..."
+            br
+        fi
+    else
+        echo "- no hint in robots.txt"
         br
     fi
-else
-    echo "- no hint in robots.txt"
-    br
-fi
+
+    [[ "${domain_done}" -eq 1 ]] && continue
 
 
-echo "- starting try & error run..."
+    echo "- starting try & error run..."
 
-for filetype in "${ARR_FILETYPES[@]}"
-do
-
-    echo "- testing *.${filetype}..."
-
-    for filename in "${ARR_FILENAMES[@]}"
+    for filetype in "${ARR_FILETYPES[@]}"
     do
 
-        url="${starturl}/${filename}.${filetype}"
-        res=$(curl -I --silent --fail --output /dev/null --stderr /dev/null --max-time 5 --insecure --write-out "%{http_code}\\n%{content_type}" --user-agent "${CURL_USER_AGENT}" --url "${url}")
-        requests_done=$((requests_done + 1))
+        [[ "${domain_done}" -eq 1 ]] && break
 
-        res_status_code=$(echo "${res}" | awk 'NR==1')
-        res_content_type=$(echo "${res}" | awk 'NR==2')
+        echo "- testing *.${filetype}..."
 
-        # print all urls with a http status code of '2xx'
-        if [[ "${res_status_code:0:1}" == "2" ]]; then
-            case "${res_content_type}" in 
-                *"xml"*   | \
-                *"gzip"*  | \
-                *"plain"* )
-                    echo "- Found URL with code ${SET_COLOR_GREEN}${res_status_code}${SET_COLOR_DEFAULT} and type ${SET_COLOR_GREEN}${res_content_type}${SET_COLOR_DEFAULT}: ${SET_COLOR_GREY}${url}${SET_COLOR_DEFAULT}"
-                    maybe-exit
-                    ;;
-            esac
-        fi
+        for filename in "${ARR_FILENAMES[@]}"
+        do
+
+            [[ "${domain_done}" -eq 1 ]] && break
+
+            url="${starturl}/${filename}.${filetype}"
+            res=$(curl -I --silent --fail --output /dev/null --stderr /dev/null --max-time 5 --insecure --write-out "%{http_code}\\n%{content_type}" --user-agent "${CURL_USER_AGENT}" --url "${url}")
+            requests_done=$((requests_done + 1))
+
+            res_status_code=$(echo "${res}" | awk 'NR==1')
+            res_content_type=$(echo "${res}" | awk 'NR==2')
+
+            # print all urls with a http status code of '2xx'
+            if [[ "${res_status_code:0:1}" == "2" ]]; then
+                case "${res_content_type}" in
+                    *"xml"*   | \
+                    *"gzip"*  | \
+                    *"plain"* )
+                        echo "- Found URL with code ${SET_COLOR_GREEN}${res_status_code}${SET_COLOR_DEFAULT} and type ${SET_COLOR_GREEN}${res_content_type}${SET_COLOR_DEFAULT}: ${SET_COLOR_GREY}${url}${SET_COLOR_DEFAULT}"
+                        maybe-exit
+                        [[ "${domain_done}" -eq 1 ]] && break
+                        ;;
+                esac
+            fi
+
+        done
 
     done
 
