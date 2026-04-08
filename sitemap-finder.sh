@@ -1,11 +1,16 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 
 #
 # Abro's Sitemap Finder
 # discover sitemap.xml files of a website
 #
 # Usage:
-# ./sitemap-finder.sh 'https://www.example.com/'
+# ./sitemap-finder.sh [-f] 'https://www.example.com/'
+#
+# Options:
+#   -f  Full scan: do not stop after the first valid sitemap found
+#       (sets QUIT_ON_FIRST_RESULT=0).
+#       Default behaviour is to stop on the first valid hit.
 #
 
 
@@ -14,7 +19,7 @@ set -o errtrace
 set -o pipefail
 
 
-readonly QUIT_ON_FIRST_RESULT="0"
+QUIT_ON_FIRST_RESULT="1"
 
 declare -a ARR_FILETYPES=(
     'xml'
@@ -599,6 +604,15 @@ readonly CURL_USER_AGENT='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 readonly tstamp_start=$(date +'%s')
 declare -i requests_done=0
 
+while getopts ":f" opt; do
+    case "${opt}" in
+        f) QUIT_ON_FIRST_RESULT="0" ;;
+    esac
+done
+shift $((OPTIND - 1))
+
+readonly QUIT_ON_FIRST_RESULT
+
 # we don't normalize much here. just lowercase + remove trailing slashes 'n' stuff.
 readonly starturl=$(echo "${1:-}" | tr '[:upper:]' '[:lower:]' | grep -o -P '^https?\://[^/]+')
 
@@ -656,11 +670,35 @@ res=$(curl -G --location --silent --fail --stderr /dev/null --max-time 10 --inse
 requests_done=$((requests_done + 1))
 
 if [[ -n "${res}" ]]; then
-    # the following sed command indents the 2nd+ lines,
-    # for robots.txt files that contain multiple sitemaps.
-    echo "- ${SET_COLOR_GREEN}FOUND${SET_COLOR_DEFAULT}: ${SET_COLOR_GREY}${res}${SET_COLOR_DEFAULT}" | sed -e '2,$s/^/         /'
+    declare -i robots_found_valid=0
+    while IFS= read -r sitemap_url; do
+        [[ -z "${sitemap_url}" ]] && continue
+        robots_res=$(curl -I --silent --output /dev/null --stderr /dev/null --max-time 5 --insecure --write-out "%{http_code}\\n%{content_type}" --user-agent "${CURL_USER_AGENT}" --url "${sitemap_url}")
+        requests_done=$((requests_done + 1))
+        robots_status=$(echo "${robots_res}" | awk 'NR==1')
+        robots_ctype=$(echo "${robots_res}" | awk 'NR==2')
+        if [[ "${robots_status:0:1}" == "2" ]]; then
+            case "${robots_ctype}" in
+                *"xml"*   | \
+                *"gzip"*  | \
+                *"plain"* )
+                    echo "- ${SET_COLOR_GREEN}FOUND${SET_COLOR_DEFAULT} in robots.txt with code ${SET_COLOR_GREEN}${robots_status}${SET_COLOR_DEFAULT} and type ${SET_COLOR_GREEN}${robots_ctype}${SET_COLOR_DEFAULT}: ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
+                    robots_found_valid=$((robots_found_valid + 1))
+                    maybe-exit
+                    ;;
+                *)
+                    echo "- listed in robots.txt but unexpected content type (HTTP ${robots_status}, ${robots_ctype}): ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
+                    ;;
+            esac
+        else
+            echo "- listed in robots.txt but not reachable (HTTP ${robots_status}): ${SET_COLOR_GREY}${sitemap_url}${SET_COLOR_DEFAULT}"
+        fi
+    done <<< "${res}"
     br
-    maybe-exit
+    if [[ "${robots_found_valid}" -eq 0 ]]; then
+        echo "- sitemap(s) listed in robots.txt are not available, continuing search..."
+        br
+    fi
 else
     echo "- no hint in robots.txt"
     br

@@ -12,8 +12,8 @@ So you start guessing. `sitemap.xml`, `sitemap_index.xml`, `sitemap-1.xml`... yo
 
 It's a simple, two-stage process:
 
-1. **The Civilized Method**: It first checks `/robots.txt` for a `Sitemap:` entry. If it finds one, it prints it, and we're all happy.
-2. **The Brute-Force Method**: If `robots.txt` comes up empty _(or `QUIT_ON_FIRST_RESULT` is `0`)_, the script methodically tests a list of ~1,700 potential sitemap URLs based on paths i've seen in the wild over the years.
+1. **The Civilized Method**: It first checks `/robots.txt` for a `Sitemap:` entry. For each URL found there it immediately verifies reachability via a HEAD request. If a URL is valid (2xx + XML/GZIP/plain content type), it is reported as found. If the entry exists but the URL is unreachable, the script continues to stage 2 rather than silently trusting a stale `robots.txt`.
+2. **The Brute-Force Method**: If `robots.txt` has no `Sitemap:` entry, or all listed sitemaps are unreachable _(or `-f` / `QUIT_ON_FIRST_RESULT=0` is set)_, the script methodically tests a list of ~1,700 potential sitemap URLs based on paths i've seen in the wild over the years.
 
 The script checks each candidate URL via HEAD requests, until it receives a `2xx` status code and a content type that looks like XML, GZIP, or plain text. (Since Google allows sitemaps in `.txt` format, we check for that too.)
 
@@ -29,6 +29,12 @@ The script checks each candidate URL via HEAD requests, until it receives a `2xx
 
    ```bash
    ./sitemap-finder.sh 'https://www.example.com/'
+   ```
+
+   Use `-f` to run a **full scan** (do not stop after the first valid sitemap found):
+
+   ```bash
+   ./sitemap-finder.sh -f 'https://www.example.com/'
    ```
 
 ### Example Output
@@ -68,9 +74,10 @@ Real-life example:
 
 ## Configuration
 
-You can tweak the script's behavior by editing the file directly.
+The recommended way to change the scan mode is the `-f` command-line flag (see [Usage](#usage)).
+You can also tweak the script's behavior by editing the file directly.
 
-- `QUIT_ON_FIRST_RESULT`: By default, this is `"0"`, so the script will keep searching even after it finds a valid sitemap. Set it to `"1"` if you want it to exit immediately after the first hit.
+- `QUIT_ON_FIRST_RESULT`: By default, this is `"1"`, so the script stops as soon as it finds the first valid, reachable sitemap. Set it to `"0"` (or pass `-f` on the command line) if you want to keep searching for all sitemaps even after the first hit. Note: a sitemap entry in `robots.txt` only counts as a hit when the URL is actually reachable.
 
 ### Dependencies
 
